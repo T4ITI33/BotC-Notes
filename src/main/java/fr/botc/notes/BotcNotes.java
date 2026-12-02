@@ -33,6 +33,9 @@ public class BotcNotes implements ClientModInitializer {
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
                 NoteData.get().leaveWorld());
 
+        // Pack de textures BotC du modpack : signalé au serveur pour qu'il ne le repropose pas
+        PackSignal.register();
+
         ClientTickEvents.END_CLIENT_TICK.register(BotcNotes::tick);
         HudRenderCallback.EVENT.register((ctx, tickCounter) -> NoteRenderer.renderHud(ctx));
     }
