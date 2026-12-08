@@ -6,6 +6,7 @@
   "description": "Un bloc-notes à l'écran : N pour l'afficher, Alt pour libérer la souris (appui ou maintien, au choix dans la config), écrire, déplacer et redimensionner.",
   "authors": ["_Taiti"],
   "license": "All-Rights-Reserved",
+  "icon": "assets/botc-notes/icon.png",
   "environment": "client",
   "entrypoints": {
     "client": ["fr.botc.notes.BotcNotes"],

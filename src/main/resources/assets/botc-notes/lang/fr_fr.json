@@ -3,6 +3,7 @@
   "key.botc-notes.toggle": "Afficher / masquer le bloc-notes",
   "key.botc-notes.cursor": "Libérer la souris",
   "botc-notes.title": "Notes",
+  "botc-notes.tab.untitled": "Sans titre",
   "botc-notes.placeholder": "Appuyez sur %1$s pour afficher/masquer la note\nAppuyez sur %2$s pour écrire, déplacer ou redimensionner",
   "botc-notes.config.title": "BotC Notes — réglages",
   "botc-notes.config.cursor_mode": "Touche %s",

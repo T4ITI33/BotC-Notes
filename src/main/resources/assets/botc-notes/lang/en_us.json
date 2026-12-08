@@ -3,6 +3,7 @@
   "key.botc-notes.toggle": "Show / hide notepad",
   "key.botc-notes.cursor": "Free the mouse",
   "botc-notes.title": "Notes",
+  "botc-notes.tab.untitled": "Untitled",
   "botc-notes.placeholder": "Press %1$s to show/hide the note\nPress %2$s to write, move or resize",
   "botc-notes.config.title": "BotC Notes — settings",
   "botc-notes.config.cursor_mode": "%s key",

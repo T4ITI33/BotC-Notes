@@ -2,6 +2,7 @@ package fr.botc.notes;
 
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
 
@@ -11,6 +12,8 @@ import org.lwjgl.glfw.GLFW;
  */
 public class NoteScreen extends Screen {
     private static final int HANDLE_SIZE = 12;
+    /** Sauvegarde automatique du texte tapé : 100 ticks = 5 secondes. */
+    private static final int AUTOSAVE_TICKS = 100;
 
     private NoteEditor editor;
     private boolean dragging;
@@ -19,10 +22,13 @@ public class NoteScreen extends Screen {
     private int startW, startH;
 
     private boolean renaming;
-    private final StringBuilder renameBuf = new StringBuilder();
+    private TextFieldWidget renameField;
     private int confirmDelete = -1;
     private long lastClickTime;
     private int lastClickTab = -1;
+
+    private boolean dirty;
+    private int saveTimer;
 
     public NoteScreen() {
         super(Text.translatable("botc-notes.title"));
@@ -41,7 +47,10 @@ public class NoteScreen extends Screen {
                 d.w - NoteData.LEFT - NoteData.BORDER, d.h - NoteData.TAB_H - 2 - NoteData.BORDER,
                 NoteRenderer.placeholder(), Text.translatable("botc-notes.title"));
         e.setText(d.current());
-        e.setChangeListener(s -> d.setCurrent(s));
+        e.setChangeListener(s -> {
+            d.setCurrent(s);
+            dirty = true;
+        });
         return e;
     }
 
@@ -67,6 +76,14 @@ public class NoteScreen extends Screen {
     @Override
     public void tick() {
         super.tick();
+
+        // sauvegarde automatique : le texte tapé n'est plus perdu en cas de plantage
+        if (dirty && ++saveTimer >= AUTOSAVE_TICKS) {
+            data().save();
+            dirty = false;
+            saveTimer = 0;
+        }
+
         if (!data().cursorHold || renaming || dragging || resizing) return;
         if (editor != null && editor.isFocused()) return;
         if (!BotcNotes.isCursorKeyDown(client)) close();
@@ -92,13 +109,19 @@ public class NoteScreen extends Screen {
         NoteRenderer.drawHandle(ctx, d);
         NoteRenderer.drawTabs(ctx, textRenderer, d, true, mouseX, mouseY, confirmDelete);
 
-        if (renaming) {
+        // champ de renommage dessiné par-dessus l'onglet
+        if (renaming && renameField != null) {
             int tx = NoteRenderer.tabX(textRenderer, d, d.page);
-            int tw = Math.max(NoteRenderer.tabWidths(textRenderer, d)[d.page], 80);
+            int tw = Math.max(NoteRenderer.tabWidths(textRenderer, d)[d.page], 50);
+            // fond + trait doré, comme avant
             ctx.fill(tx, d.y + 1, tx + tw, d.y + NoteData.TAB_H, 0xFF202020);
             ctx.fill(tx, d.y + NoteData.TAB_H - 1, tx + tw, d.y + NoteData.TAB_H, NoteRenderer.ACCENT);
-            String s = renameBuf + (System.currentTimeMillis() / 500 % 2 == 0 ? "_" : "");
-            ctx.drawText(textRenderer, s, tx + 3, d.y + 3, 0xFFFFFFFF, false);
+            // le champ n'affiche que le texte, aligné sur celui des onglets
+            renameField.setX(tx + 3);
+            renameField.setY(d.y + 3);
+            renameField.setWidth(tw - 6);
+            renameField.setHeight(9);
+            renameField.render(ctx, mouseX, mouseY, delta);
         }
     }
 
@@ -128,23 +151,45 @@ public class NoteScreen extends Screen {
         NoteData d = data();
         if (i < 0 || i >= d.tabs.size() || i == d.page) return;
         d.page = i;
+        NoteRenderer.ensureVisible(textRenderer, d);
         relayout();
         d.save();
+        dirty = false;
     }
 
-    private void startRename() {
+    /** blank = true : champ vide (nouvel onglet), on écrit directement sans effacer le nom par défaut. */
+    private void startRename(boolean blank) {
+        NoteData d = data();
+        NoteRenderer.ensureVisible(textRenderer, d);
         renaming = true;
-        renameBuf.setLength(0);
-        renameBuf.append(data().currentTab().name);
+
+        String current = d.currentTab().name;
+        boolean isDefault = NoteData.DEFAULT_NAME.equals(current);
+
+        renameField = new TextFieldWidget(textRenderer, 0, 0, 80, NoteData.TAB_H - 1, Text.empty());
+        renameField.setMaxLength(NoteData.MAX_NAME);
+        renameField.setDrawsBackground(false);
+        renameField.setEditable(true);
+        renameField.setText(blank || isDefault ? "" : current);
+
+        // le champ du titre prend la main : l'éditeur de texte n'a plus le focus
         setFocused(null);
         editor.setFocused(false);
+        renameField.setFocused(true);
+    }
+
+    private void endRename() {
+        renaming = false;
+        renameField = null;
     }
 
     private void commitRename() {
-        String s = renameBuf.toString().trim();
-        data().currentTab().name = s.isEmpty() ? "Untitled" : s;
-        renaming = false;
+        String s = renameField != null ? renameField.getText().trim() : "";
+        data().currentTab().name = s.isEmpty() ? NoteData.DEFAULT_NAME : s;
+        endRename();
+        NoteRenderer.ensureVisible(textRenderer, data());
         data().save();
+        dirty = false;
     }
 
     private void deleteTab(int i) {
@@ -152,8 +197,10 @@ public class NoteScreen extends Screen {
         if (d.tabs.size() <= 1) return;
         d.tabs.remove(i);
         if (d.page > i || d.page >= d.tabs.size()) d.page = Math.max(0, d.page - 1);
+        NoteRenderer.ensureVisible(textRenderer, d);
         relayout();
         d.save();
+        dirty = false;
     }
 
     // ---------- Souris ----------
@@ -162,6 +209,10 @@ public class NoteScreen extends Screen {
     public boolean mouseClicked(double mx, double my, int button) {
         NoteData d = data();
         if (renaming) {
+            // clic dans le champ : on laisse le champ gérer (curseur, sélection)
+            if (renameField != null && renameField.isMouseOver(mx, my)) {
+                return renameField.mouseClicked(mx, my, button);
+            }
             commitRename();
             return true;
         }
@@ -173,7 +224,7 @@ public class NoteScreen extends Screen {
                 d.tabs.add(new NoteData.Tab());
                 d.page = d.tabs.size() - 1;
                 relayout();
-                startRename();
+                startRename(true);
             }
             return true;
         }
@@ -194,11 +245,11 @@ public class NoteScreen extends Screen {
                 lastClickTime = now;
                 lastClickTab = tab;
                 switchTo(tab);
-                if (dbl) startRename();
+                if (dbl) startRename(false);
             } else if (button == 1) {
                 confirmDelete = -1;
                 switchTo(tab);
-                startRename();
+                startRename(false);
             }
             return true;
         }
@@ -228,6 +279,9 @@ public class NoteScreen extends Screen {
     @Override
     public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
         NoteData d = data();
+        if (renaming && renameField != null) {
+            return renameField.mouseDragged(mx, my, button, dx, dy);
+        }
         if (dragging) {
             d.x = (int) Math.round(mx - grabX);
             d.y = (int) Math.round(my - grabY);
@@ -247,8 +301,24 @@ public class NoteScreen extends Screen {
         return super.mouseDragged(mx, my, button, dx, dy);
     }
 
+    /** Molette sur la barre d'onglets : fait défiler les onglets. */
+    @Override
+    public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
+        NoteData d = data();
+        if (mx >= d.x && mx < d.x + d.w && my >= d.y && my < d.y + NoteData.TAB_H) {
+            double amount = vertical != 0 ? vertical : horizontal;
+            d.tabScroll -= (int) Math.round(amount * 24);
+            NoteRenderer.clampScroll(textRenderer, d);
+            return true;
+        }
+        return super.mouseScrolled(mx, my, horizontal, vertical);
+    }
+
     @Override
     public boolean mouseReleased(double mx, double my, int button) {
+        if (renaming && renameField != null) {
+            return renameField.mouseReleased(mx, my, button);
+        }
         if (dragging || resizing) {
             dragging = false;
             resizing = false;
@@ -262,8 +332,9 @@ public class NoteScreen extends Screen {
 
     @Override
     public boolean charTyped(char chr, int modifiers) {
-        if (renaming) {
-            if (chr >= 32 && chr != 127 && renameBuf.length() < NoteData.MAX_NAME) renameBuf.append(chr);
+        if (renaming && renameField != null) {
+            renameField.setFocused(true);
+            renameField.charTyped(chr, modifiers);
             return true;
         }
         return super.charTyped(chr, modifiers);
@@ -271,13 +342,14 @@ public class NoteScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (renaming) {
+        if (renaming && renameField != null) {
             if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
                 commitRename();
             } else if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
-                renaming = false;
-            } else if (keyCode == GLFW.GLFW_KEY_BACKSPACE && renameBuf.length() > 0) {
-                renameBuf.setLength(renameBuf.length() - 1);
+                endRename();
+            } else {
+                renameField.setFocused(true);
+                renameField.keyPressed(keyCode, scanCode, modifiers);
             }
             return true;
         }
@@ -303,6 +375,7 @@ public class NoteScreen extends Screen {
     @Override
     public void removed() {
         data().save();
+        dirty = false;
         super.removed();
     }
 }

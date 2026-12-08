@@ -7,8 +7,10 @@ import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,8 +24,10 @@ public class NoteData {
     public static final int TAB_H = 14;
     public static final int MIN_W = 90;
     public static final int MIN_H = 50;
-    public static final int MAX_TABS = 12;
+    public static final int MAX_TABS = 40;
     public static final int MAX_NAME = 16;
+    /** Nom enregistré d'un onglet sans titre (affiché traduit via NoteRenderer.label). */
+    public static final String DEFAULT_NAME = "Untitled";
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("botc-notes.json");
@@ -31,7 +35,7 @@ public class NoteData {
     private static NoteData instance;
 
     public static class Tab {
-        public String name = "Untitled";
+        public String name = DEFAULT_NAME;
         public String text = "";
     }
 
@@ -57,6 +61,9 @@ public class NoteData {
     public String text = "";
     public String[] pages;
 
+    /** Décalage horizontal (px) de la barre d'onglets quand il y en a beaucoup. */
+    public transient int tabScroll = 0;
+
     private transient String worldKey;
     private transient boolean legacyPending;
 
@@ -77,10 +84,35 @@ public class NoteData {
             }
         } catch (Exception e) {
             BotcNotes.LOGGER.warn("Lecture de botc-notes.json impossible, bloc-notes vide", e);
+            backup(FILE);
         }
         NoteData n = new NoteData();
         n.normalize();
         return n;
+    }
+
+    // ---------- Fichiers ----------
+
+    /** Écrit dans un fichier temporaire puis le déplace : pas de fichier à moitié écrit en cas de crash. */
+    private static void writeAtomic(Path target, String content) throws IOException {
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.writeString(tmp, content, StandardCharsets.UTF_8);
+        try {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** Garde une copie « .bak » d'un fichier illisible avant qu'il soit écrasé. */
+    private static void backup(Path f) {
+        try {
+            if (Files.exists(f)) {
+                Files.copy(f, f.resolveSibling(f.getFileName() + ".bak"), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException ignored) {
+            // pas grave : la copie est un filet de sécurité
+        }
     }
 
     // ---------- Onglets ----------
@@ -117,7 +149,7 @@ public class NoteData {
             }
         }
         for (Tab t : tabs) {
-            if (t.name == null || t.name.isBlank()) t.name = "Untitled";
+            if (t.name == null || t.name.isBlank()) t.name = DEFAULT_NAME;
             if (t.text == null) t.text = "";
         }
         pages = null;
@@ -132,13 +164,14 @@ public class NoteData {
         leaveWorld();
         worldKey = key;
         WorldNotes w = null;
+        Path f = DIR.resolve(key + ".json");
         try {
-            Path f = DIR.resolve(key + ".json");
             if (Files.exists(f)) {
                 w = GSON.fromJson(Files.readString(f, StandardCharsets.UTF_8), WorldNotes.class);
             }
         } catch (Exception e) {
             BotcNotes.LOGGER.warn("Lecture des notes du monde impossible", e);
+            backup(f);
         }
         if (w != null && w.tabs != null && !w.tabs.isEmpty()) {
             tabs = w.tabs;
@@ -167,7 +200,7 @@ public class NoteData {
             WorldNotes w = new WorldNotes();
             w.tabs = tabs;
             w.page = page;
-            Files.writeString(DIR.resolve(worldKey + ".json"), GSON.toJson(w), StandardCharsets.UTF_8);
+            writeAtomic(DIR.resolve(worldKey + ".json"), GSON.toJson(w));
         } catch (IOException e) {
             BotcNotes.LOGGER.warn("Enregistrement des notes du monde impossible", e);
         }
@@ -180,7 +213,7 @@ public class NoteData {
             o.remove("page");
             o.remove("pages");
             o.remove("text");
-            Files.writeString(FILE, GSON.toJson(o), StandardCharsets.UTF_8);
+            writeAtomic(FILE, GSON.toJson(o));
         } catch (IOException e) {
             BotcNotes.LOGGER.warn("Enregistrement de botc-notes.json impossible", e);
         }
